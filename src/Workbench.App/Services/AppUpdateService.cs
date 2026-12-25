@@ -16,6 +16,7 @@ public sealed record UpdateDownloadProgress(long BytesReceived, long TotalBytes)
 public sealed class AppUpdateService
 {
     private static readonly HttpClient HttpClient = CreateHttpClient();
+    private static readonly HttpClient NoRedirectClient = CreateNoRedirectClient();
     private readonly string _updatesDirectory;
 
     public AppUpdateService(string dataDirectory)
@@ -75,12 +76,82 @@ public sealed class AppUpdateService
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
     {
+        string? redirectTag = null;
+        try
+        {
+            redirectTag = await TryGetLatestTagViaRedirectAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+        }
+
+        if (!string.IsNullOrWhiteSpace(redirectTag) && AppUpdateCore.TryParseVersion(redirectTag, out var latestVersion))
+        {
+            if (latestVersion <= CurrentVersion)
+            {
+                var upToDate = AppUpdateCore.BuildFallbackCheckResult(redirectTag, CurrentVersion);
+                return upToDate;
+            }
+
+            try
+            {
+                using var apiCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                apiCts.CancelAfter(TimeSpan.FromSeconds(6));
+                var enriched = await CheckViaGitHubApiAsync(apiCts.Token);
+                if (enriched.LatestRelease is not null)
+                {
+                    return enriched;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+            }
+
+            return AppUpdateCore.BuildFallbackCheckResult(redirectTag, CurrentVersion);
+        }
+
+        return await CheckViaGitHubApiAsync(cancellationToken);
+    }
+
+    private async Task<string?> TryGetLatestTagViaRedirectAsync(CancellationToken cancellationToken)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, AppUpdateCore.LatestReleaseRedirectUrl);
+        using var response = await NoRedirectClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
+
+        var location = response.Headers.Location?.OriginalString;
+        if (AppUpdateCore.TryExtractTagFromReleaseUrl(location, out var tag))
+        {
+            return tag;
+        }
+
+        var finalUri = response.RequestMessage?.RequestUri?.OriginalString;
+        return AppUpdateCore.TryExtractTagFromReleaseUrl(finalUri, out tag) ? tag : null;
+    }
+
+    private async Task<UpdateCheckResult> CheckViaGitHubApiAsync(CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, AppUpdateCore.LatestReleaseApiUrl);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
         using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
+            if ((int)response.StatusCode == 403)
+            {
+                throw new InvalidOperationException("GitHub API 请求受限（HTTP 403），请稍后再试或点击「打开 Releases」");
+            }
+
             throw new InvalidOperationException($"检查更新失败（HTTP {(int)response.StatusCode}）");
         }
 
@@ -206,6 +277,20 @@ public sealed class AppUpdateService
         var client = new HttpClient
         {
             Timeout = TimeSpan.FromMinutes(15),
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"CharsiewWorkbench/{ReadCurrentVersion()}");
+        return client;
+    }
+
+    private static HttpClient CreateNoRedirectClient()
+    {
+        var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+        };
+        var client = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromSeconds(20),
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"CharsiewWorkbench/{ReadCurrentVersion()}");
         return client;

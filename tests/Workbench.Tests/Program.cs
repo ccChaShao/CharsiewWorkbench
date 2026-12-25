@@ -469,6 +469,22 @@ Add("镜像前缀拼接、PE 文件头校验与自更新脚本生成正确", () 
     Assert(script.Contains("del \"%~f0\""), "脚本完成后应自动清理自身");
 });
 
+Add("Release 重定向 URL 解析与无 API 兜底结果正确", () =>
+{
+    Assert(AppUpdateCore.TryExtractTagFromReleaseUrl("https://github.com/ccChaShao/CharsiewWorkbench/releases/tag/v1.2.3", out var t1) && t1 == "v1.2.3", "绝对重定向地址解析失败");
+    Assert(AppUpdateCore.TryExtractTagFromReleaseUrl("/ccChaShao/CharsiewWorkbench/releases/tag/v1.2.3?ref=1", out var t2) && t2 == "v1.2.3", "相对重定向地址解析失败");
+    Assert(!AppUpdateCore.TryExtractTagFromReleaseUrl("https://github.com/ccChaShao/CharsiewWorkbench/releases", out _), "无 tag 的地址不应匹配");
+    Assert(!AppUpdateCore.TryExtractTagFromReleaseUrl("https://github.com/ccChaShao/CharsiewWorkbench/releases/tag/v1/extra", out _), "包含多余路径的地址不应匹配");
+
+    var fallbackNewer = AppUpdateCore.BuildFallbackCheckResult("v1.2.0", new Version(1, 1, 0));
+    Assert(fallbackNewer.HasUpdate, "兜底解析应识别更高版本");
+    Assert(fallbackNewer.LatestRelease?.Asset?.Name == "CharsiewWorkbench-v1.2.0-win-x64.exe", "兜底附件文件名应与发版工作流一致");
+    Assert(fallbackNewer.LatestRelease?.Asset?.DownloadUrl == "https://github.com/ccChaShao/CharsiewWorkbench/releases/download/v1.2.0/CharsiewWorkbench-v1.2.0-win-x64.exe", "兜底下载链接不正确");
+
+    var fallbackSame = AppUpdateCore.BuildFallbackCheckResult("v1.1.0", new Version(1, 1, 0));
+    Assert(!fallbackSame.HasUpdate, "相同版本不应提示更新");
+});
+
 var failed = 0;
 foreach (var (name, body) in tests)
 {

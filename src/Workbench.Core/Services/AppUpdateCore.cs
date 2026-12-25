@@ -19,7 +19,10 @@ public static class AppUpdateCore
 {
     public const string DefaultRepository = "ccChaShao/CharsiewWorkbench";
     public const string LatestReleaseApiUrl = $"https://api.github.com/repos/{DefaultRepository}/releases/latest";
+    public const string LatestReleaseRedirectUrl = $"https://github.com/{DefaultRepository}/releases/latest";
     public const string ReleasesPageUrl = $"https://github.com/{DefaultRepository}/releases";
+    public const string ReleaseTagBaseUrl = $"https://github.com/{DefaultRepository}/releases/tag";
+    public const string ReleaseDownloadBaseUrl = $"https://github.com/{DefaultRepository}/releases/download";
 
     public static Version NormalizeVersion(Version version)
     {
@@ -37,6 +40,59 @@ public static class AppUpdateCore
         return normalized.Revision > 0
             ? $"v{normalized.Major}.{normalized.Minor}.{normalized.Build}.{normalized.Revision}"
             : $"v{normalized.Major}.{normalized.Minor}.{normalized.Build}";
+    }
+
+    public static bool TryExtractTagFromReleaseUrl(string? url, out string tag)
+    {
+        tag = string.Empty;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        var text = url.Trim();
+        var queryIndex = text.IndexOfAny(['?', '#']);
+        if (queryIndex >= 0)
+        {
+            text = text[..queryIndex];
+        }
+
+        const string marker = "/releases/tag/";
+        var markerIndex = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (markerIndex < 0)
+        {
+            return false;
+        }
+
+        var rawTag = text[(markerIndex + marker.Length)..].Trim('/');
+        if (string.IsNullOrWhiteSpace(rawTag) || rawTag.Contains('/'))
+        {
+            return false;
+        }
+
+        tag = Uri.UnescapeDataString(rawTag);
+        return true;
+    }
+
+    public static ReleaseAssetInfo BuildExpectedAsset(string tag, long sizeBytes = 0)
+    {
+        var fileName = $"CharsiewWorkbench-{tag}-win-x64.exe";
+        var url = $"{ReleaseDownloadBaseUrl}/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(fileName)}";
+        return new ReleaseAssetInfo(fileName, url, Math.Max(0, sizeBytes));
+    }
+
+    public static UpdateCheckResult BuildFallbackCheckResult(string tag, Version currentVersion, long assetSizeBytes = 0)
+    {
+        var normalizedCurrent = NormalizeVersion(currentVersion);
+        if (!TryParseVersion(tag, out var releaseVersion))
+        {
+            return new UpdateCheckResult(false, normalizedCurrent, null);
+        }
+
+        var htmlUrl = $"{ReleaseTagBaseUrl}/{Uri.EscapeDataString(tag)}";
+        var asset = BuildExpectedAsset(tag, assetSizeBytes);
+        var info = new AppReleaseInfo(tag, releaseVersion, $"{tag} 叉烧工作台", string.Empty, htmlUrl, asset, IsPrerelease: false);
+        return new UpdateCheckResult(releaseVersion > normalizedCurrent, normalizedCurrent, info);
     }
 
     public static bool TryParseVersion(string? raw, out Version version)
