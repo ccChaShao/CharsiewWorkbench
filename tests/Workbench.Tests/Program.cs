@@ -406,8 +406,67 @@ Add("旧版设置缺少新字段时会使用默认卡片尺寸和后台托盘选
         loaded.Settings.ShortcutCardScale = 0.2;
         DataStore.Normalize(loaded);
         Assert(Math.Abs(loaded.Settings.ShortcutCardScale - 0.75) < 0.0001, "过小卡片尺寸应夹紧到 0.75");
+        Assert(loaded.Settings.AutoCheckUpdates, "缺少 autoCheckUpdates 时应默认开启自动检查更新");
+        Assert(loaded.Settings.UpdateMirrorPrefix == string.Empty, "缺少 updateMirrorPrefix 时应默认为空");
     }
     finally { DeleteDir(dir); }
+});
+
+Add("更新版本号解析与 GitHub Release 解析正确", () =>
+{
+    Assert(AppUpdateCore.TryParseVersion("v1.2.3", out var v1) && v1 == new Version(1, 2, 3, 0), "应支持带 v 前缀的版本号");
+    Assert(AppUpdateCore.TryParseVersion("V2.0", out var v2) && v2 == new Version(2, 0, 0, 0), "应支持两位版本号");
+    Assert(AppUpdateCore.TryParseVersion("1.3.4-beta.1+meta", out var v3) && v3 == new Version(1, 3, 4, 0), "应忽略预发布与构建后缀");
+    Assert(!AppUpdateCore.TryParseVersion("not-a-version", out _), "非法版本号应返回 false");
+    Assert(AppUpdateCore.FormatVersionTag(new Version(1, 1, 0, 0)) == "v1.1.0", "版本标签格式化不正确");
+
+    const string releaseJson = """
+    {
+      "tag_name": "v1.2.0",
+      "name": "v1.2.0 更新",
+      "body": "新增自动更新",
+      "html_url": "https://github.com/ccChaShao/CharsiewWorkbench/releases/tag/v1.2.0",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        { "name": "other.exe", "browser_download_url": "https://example.com/other.exe", "size": 100 },
+        { "name": "CharsiewWorkbench-v1.2.0-win-x64.exe", "browser_download_url": "https://example.com/win-x64.exe", "size": 123456 }
+      ]
+    }
+    """;
+
+    var newer = AppUpdateCore.ParseLatestRelease(releaseJson, new Version(1, 0, 0));
+    Assert(newer.HasUpdate, "1.2.0 应高于 1.0.0");
+    Assert(newer.LatestRelease?.Asset?.Name == "CharsiewWorkbench-v1.2.0-win-x64.exe", "应优先选择 win-x64 exe 附件");
+    Assert(newer.LatestRelease?.Asset?.SizeBytes == 123456, "附件大小解析不正确");
+
+    var same = AppUpdateCore.ParseLatestRelease(releaseJson, new Version(1, 2, 0, 0));
+    Assert(!same.HasUpdate, "相同版本不应提示更新");
+
+    var older = AppUpdateCore.ParseLatestRelease(releaseJson, new Version(2, 0, 0));
+    Assert(!older.HasUpdate, "低于当前版本不应提示更新");
+});
+
+Add("镜像前缀拼接、PE 文件头校验与自更新脚本生成正确", () =>
+{
+    const string raw = "https://github.com/ccChaShao/CharsiewWorkbench/releases/download/v1.2.0/app.exe";
+    Assert(AppUpdateCore.ApplyMirrorPrefix(raw, "") == raw, "空镜像应保留原链接");
+    Assert(AppUpdateCore.ApplyMirrorPrefix(raw, "https://ghproxy.net") == $"https://ghproxy.net/{raw}", "缺少斜杠时应自动补全");
+    Assert(AppUpdateCore.ApplyMirrorPrefix(raw, "https://ghproxy.net/") == $"https://ghproxy.net/{raw}", "已有斜杠时不应重复拼接");
+    Assert(AppUpdateCore.ApplyMirrorPrefix(raw, "invalid-url") == raw, "非法镜像地址应回退原链接");
+    Assert(AppUpdateCore.IsValidMirrorPrefix("") && AppUpdateCore.IsValidMirrorPrefix("https://ghproxy.net/"), "合法镜像校验失败");
+    Assert(!AppUpdateCore.IsValidMirrorPrefix("ftp://mirror.local/"), "非 HTTP/HTTPS 镜像应拒绝");
+
+    Assert(AppUpdateCore.IsValidExecutableHeader([(byte)'M', (byte)'Z', 0x90]), "合法 PE 头应通过校验");
+    Assert(!AppUpdateCore.IsValidExecutableHeader([(byte)'<', (byte)'!', (byte)'D']), "HTML 响应应被拒绝");
+
+    var script = AppUpdateCore.BuildSelfUpdateScript(12345, @"D:\工具\叉烧工作台.exe", @"C:\temp\new%1.exe");
+    Assert(script.Contains("chcp 65001 >nul"), "脚本应启用 UTF-8 以支持中文路径");
+    Assert(script.Contains("OLDPID=12345"), "脚本应等待旧进程 PID");
+    Assert(script.Contains(@"D:\工具\叉烧工作台.exe"), "脚本应包含目标中文 exe 路径");
+    Assert(script.Contains(@"C:\temp\new%%1.exe"), "脚本应转义百分号");
+    Assert(script.Contains("ping -n 2 127.0.0.1 >nul") && !script.Contains("timeout /t"), "后台等待应使用 ping 而非 timeout");
+    Assert(script.Contains("del \"%~f0\""), "脚本完成后应自动清理自身");
 });
 
 var failed = 0;

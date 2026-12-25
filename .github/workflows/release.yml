@@ -1,0 +1,78 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
+          $version = $tag.TrimStart('v', 'V').Split('-', '+')[0]
+          if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
+            throw "Invalid version tag: $tag"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "asset=CharsiewWorkbench-$tag-win-x64.exe" >> $env:GITHUB_OUTPUT
+
+      - name: Run unit tests
+        run: dotnet run --project tests/Workbench.Tests/Workbench.Tests.csproj -c Release
+
+      - name: Publish single-file executable
+        run: >
+          dotnet publish src/Workbench.App/Workbench.App.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -p:Version=${{ steps.version.outputs.version }}
+          -o dist
+
+      - name: Prepare release asset
+        shell: pwsh
+        run: |
+          $source = "dist/叉烧工作台.exe"
+          $target = "dist/${{ steps.version.outputs.asset }}"
+          Copy-Item -LiteralPath $source -Destination $target -Force
+          Get-Item -LiteralPath $target | Select-Object Name,Length
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ steps.version.outputs.tag }}'
+          $asset = 'dist/${{ steps.version.outputs.asset }}'
+          $exists = $false
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          if ($exists) {
+            gh release upload $tag "${asset}#叉烧工作台.exe" --clobber
+          } else {
+            gh release create $tag "${asset}#叉烧工作台.exe" --title "$tag 叉烧工作台" --generate-notes
+          }

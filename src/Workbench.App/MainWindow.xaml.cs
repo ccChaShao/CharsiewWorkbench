@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private readonly IWorkbenchView[] _views;
     private readonly LauncherView _launcherView;
     private readonly CountdownView _countdownView;
+    private readonly AppearanceView _appearanceView;
     private readonly TrayService _trayService;
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _saveTimer;
@@ -68,13 +69,18 @@ public partial class MainWindow : Window
         var notesView = new NotesView(_store, _data, RequestSave, msg => ShowToast(msg));
         var todoView = new TodoView(_data, RequestSave, msg => ShowToast(msg));
         _countdownView = new CountdownView(_data, RequestSave, msg => ShowToast(msg));
-        var appearanceView = new AppearanceView(_store, _data, RequestSave, ShowToast);
-        appearanceView.BackgroundChanged += () => ApplyBackground();
-        appearanceView.CardScaleChanged += () => _launcherView.ApplyCardScale(_data.Settings.ShortcutCardScale);
-        appearanceView.TraySettingChanged += UpdateCloseButtonTooltip;
-        appearanceView.HideToTrayRequested += () => HideToTray(showHint: true);
-        appearanceView.ExitRequested += ExitApplication;
-        _views = new IWorkbenchView[] { _launcherView, notesView, todoView, _countdownView, appearanceView };
+        _appearanceView = new AppearanceView(_store, _data, RequestSave, ShowToast);
+        _appearanceView.BackgroundChanged += () => ApplyBackground();
+        _appearanceView.CardScaleChanged += () => _launcherView.ApplyCardScale(_data.Settings.ShortcutCardScale);
+        _appearanceView.TraySettingChanged += UpdateCloseButtonTooltip;
+        _appearanceView.HideToTrayRequested += () => HideToTray(showHint: true);
+        _appearanceView.ExitRequested += ExitApplication;
+        _appearanceView.UpdateAvailableDetected += tag =>
+        {
+            NavUpdateDot.Visibility = Visibility.Visible;
+            ShowToast($"发现新版本 {tag}，可在「外观与设置」中一键更新");
+        };
+        _views = new IWorkbenchView[] { _launcherView, notesView, todoView, _countdownView, _appearanceView };
         _navButtons = new[] { Nav0, Nav1, Nav2, Nav3, Nav4 };
 
         _trayService = new TrayService(
@@ -158,6 +164,22 @@ public partial class MainWindow : Window
         {
             ShowToast("检测到数据文件异常，已备份并恢复默认数据", true);
         }
+
+        if (_data.Settings.AutoCheckUpdates)
+        {
+            _ = CheckUpdatesOnStartupAsync();
+        }
+    }
+
+    private async Task CheckUpdatesOnStartupAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        if (_closing)
+        {
+            return;
+        }
+
+        await _appearanceView.CheckForUpdatesAsync(silent: true);
     }
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)

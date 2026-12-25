@@ -4,8 +4,9 @@
 
 ## 下载与运行
 
-- **推荐下载（免安装单文件）**：前往 [GitHub Releases](https://github.com/ccChaShao/CharsiewWorkbench/releases/latest) 下载最新版本，或直接下载 [v1.0.0 (`叉烧工作台.exe`)](https://github.com/ccChaShao/CharsiewWorkbench/releases/download/v1.0.0/CharsiewWorkbench-v1.0.0-win-x64.exe)。
+- **推荐下载（免安装单文件）**：前往 [GitHub Releases](https://github.com/ccChaShao/CharsiewWorkbench/releases/latest) 下载最新版本。
 - **运行环境**：Windows 10 / 11 (x64)，内置 .NET 8 运行时，下载后双击即可运行，无需额外安装依赖。
+- **自动更新（v1.1.0 起）**：应用启动后会自动静默检查新版本；也可在「外观与设置 → 版本与更新」中手动检查、填写可选下载镜像前缀，一键下载校验并自动替换重启（本地数据完整保留）。
 - 本地自行打包时，产物位于 `dist\叉烧工作台.exe`。
 
 ## 功能与使用说明
@@ -31,6 +32,7 @@
 - **背景更换**：提供 6 套内置渐变主题，并支持导入本地图片作为背景，可自由调节暗化遮罩与高斯模糊。
 - **快捷卡片尺寸**：在「外观与设置 → 快捷启动与后台」中可选择预设（迷你 / 紧凑 / 标准 / 宽松）或拖动滑块在 `75% ~ 125%` 之间实时调节卡片大小。
 - **后台驻留（系统托盘）**：默认开启「关闭窗口时保持在后台运行」。点击右上角关闭按钮后程序会隐藏到系统托盘；左键点击托盘图标或再次双击 exe 可立即唤出主窗口（单实例防重复打开）；右键托盘图标可切换窗口置顶或彻底退出程序。
+- **版本与更新**：显示当前版本号，支持启动自动检查新版本、手动检查、可选下载镜像前缀与一键下载替换重启。若程序位于需要管理员权限的目录（如 `Program Files`），请点击「打开 Releases」手动替换。
 
 ### 常用操作
 - `Ctrl + 1` ~ `Ctrl + 5`：快速切换左侧 5 个功能页
@@ -55,4 +57,13 @@ dotnet run --project tests\Workbench.Tests\Workbench.Tests.csproj -c Release
 
 # 发布单文件独立 exe 到 dist\叉烧工作台.exe
 dotnet publish src\Workbench.App\Workbench.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o dist
+```
+
+## 自动发版（GitHub Actions）
+
+仓库已配置 `.github/workflows/release.yml`。后续迭代发布新版本时，只需更新版本号并推送 `v*` 标签，云端会自动跑测试、编译单文件 exe 并创建 GitHub Release：
+
+```powershell
+git tag v1.2.0
+git push origin v1.2.0
 ```

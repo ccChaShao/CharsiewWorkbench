@@ -131,6 +131,9 @@
                                           Width="18" Height="18" Stretch="Uniform" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" HorizontalAlignment="Left" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="1" Text="外观与设置" VerticalAlignment="Center" />
+                                    <Ellipse x:Name="NavUpdateDot" Grid.Column="1" Width="7" Height="7" Fill="{StaticResource AccentBrush}"
+                                             HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,2,0" Visibility="Collapsed"
+                                             ToolTip="有新版本可用" />
                                 </Grid>
                             </RadioButton>
                         </StackPanel>

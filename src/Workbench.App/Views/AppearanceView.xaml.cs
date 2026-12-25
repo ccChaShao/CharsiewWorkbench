@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using Microsoft.Win32;
 using Workbench.App.Dialogs;
 using Workbench.App.Services;
@@ -17,22 +18,28 @@ public partial class AppearanceView : UserControl, IWorkbenchView
 {
     private readonly DataStore _store;
     private readonly WorkbenchData _data;
+    private readonly AppUpdateService _updateService;
     private readonly Action _requestSave;
     private readonly Action<string, bool> _toast;
     private readonly ToggleButton[] _presetTiles;
     private readonly ToggleButton[] _cardSizePresets;
     private bool _initializing = true;
+    private bool _checkingUpdate;
+    private CancellationTokenSource? _downloadCts;
+    private AppReleaseInfo? _availableRelease;
 
     public AppearanceView(DataStore store, WorkbenchData data, Action requestSave, Action<string, bool> toast)
     {
         InitializeComponent();
         _store = store;
         _data = data;
+        _updateService = new AppUpdateService(_store.DataDirectory);
         _requestSave = requestSave;
         _toast = toast;
         _presetTiles = PresetPanel.Children.OfType<ToggleButton>().OrderBy(b => int.Parse(b.Tag?.ToString() ?? "0")).ToArray();
         _cardSizePresets = CardSizePresetPanel.Children.OfType<ToggleButton>().ToArray();
         DataPathText.Text = _store.DataDirectory;
+        CurrentVersionBadge.Text = _updateService.CurrentVersionText;
         RefreshFromSettings();
     }
 
@@ -41,6 +48,7 @@ public partial class AppearanceView : UserControl, IWorkbenchView
     public event Action? TraySettingChanged;
     public event Action? HideToTrayRequested;
     public event Action? ExitRequested;
+    public event Action<string>? UpdateAvailableDetected;
 
     public string Title => "外观与设置";
     public string Subtitle => "调整背景、快捷卡片尺寸与后台托盘运行";
@@ -63,6 +71,8 @@ public partial class AppearanceView : UserControl, IWorkbenchView
         BlurSlider.Value = settings.BackgroundBlur;
         CardScaleSlider.Value = settings.ShortcutCardScale;
         MinimizeToTrayCheck.IsChecked = settings.MinimizeToTrayOnClose;
+        AutoCheckUpdatesCheck.IsChecked = settings.AutoCheckUpdates;
+        MirrorPrefixBox.Text = settings.UpdateMirrorPrefix;
         UpdateValueTexts();
         UpdateCardScaleReadout(settings.ShortcutCardScale);
         for (var i = 0; i < _presetTiles.Length; i++)
@@ -282,6 +292,238 @@ public partial class AppearanceView : UserControl, IWorkbenchView
     private void ExitApp_Click(object sender, RoutedEventArgs e)
     {
         ExitRequested?.Invoke();
+    }
+
+    public async Task CheckForUpdatesAsync(bool silent)
+    {
+        if (_checkingUpdate || _downloadCts is not null)
+        {
+            return;
+        }
+
+        _checkingUpdate = true;
+        CheckUpdateButton.IsEnabled = false;
+        CheckUpdateButton.Content = "检查中…";
+        if (!silent)
+        {
+            UpdateStatusText.Text = "正在连接 GitHub 检查最新版本…";
+        }
+
+        try
+        {
+            var result = await _updateService.CheckForUpdatesAsync();
+            if (result.HasUpdate && result.LatestRelease is not null)
+            {
+                ShowAvailableRelease(result.LatestRelease);
+                UpdateAvailableDetected?.Invoke(result.LatestRelease.TagName);
+                if (!silent)
+                {
+                    _toast($"发现新版本 {result.LatestRelease.TagName}", false);
+                }
+            }
+            else
+            {
+                _availableRelease = null;
+                UpdateAvailablePanel.Visibility = Visibility.Collapsed;
+                UpdateStatusText.Text = $"当前已是最新版本（{_updateService.CurrentVersionText}）";
+                if (!silent)
+                {
+                    _toast($"当前已是最新版本（{_updateService.CurrentVersionText}）", false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!silent)
+            {
+                UpdateStatusText.Text = $"检查更新失败：{ex.Message}";
+                _toast($"检查更新失败：{ex.Message}", true);
+            }
+        }
+        finally
+        {
+            _checkingUpdate = false;
+            CheckUpdateButton.IsEnabled = true;
+            CheckUpdateButton.Content = "检查更新";
+        }
+    }
+
+    private void ShowAvailableRelease(AppReleaseInfo release)
+    {
+        _availableRelease = release;
+        UpdateStatusText.Text = $"发现新版本 {release.TagName}（当前 {_updateService.CurrentVersionText}）";
+        UpdateReleaseTitle.Text = release.Title;
+        var notes = string.IsNullOrWhiteSpace(release.Body)
+            ? "点击「立即更新并重启」自动下载并替换程序，本地数据会完整保留。"
+            : release.Body.Replace("\r\n", "\n").Trim();
+        UpdateReleaseNotes.Text = notes.Length > 360 ? notes[..360] + "…" : notes;
+        InstallUpdateButton.IsEnabled = release.Asset is not null;
+        InstallUpdateButton.Content = release.Asset is not null ? "立即更新并重启" : "无可用 exe，请手动下载";
+        UpdateAvailablePanel.Visibility = Visibility.Visible;
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        await CheckForUpdatesAsync(silent: false);
+    }
+
+    private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var release = _availableRelease;
+        if (release?.Asset is null || _downloadCts is not null)
+        {
+            return;
+        }
+
+        var currentExe = AppUpdateService.GetCurrentExecutablePath();
+        if (!AppUpdateService.CanReplaceExecutable(currentExe, out var reason))
+        {
+            _toast(reason, true);
+            return;
+        }
+
+        var mirror = MirrorPrefixBox.Text.Trim();
+        if (!AppUpdateCore.IsValidMirrorPrefix(mirror))
+        {
+            _toast("下载镜像前缀需以 http:// 或 https:// 开头，或留空直连。", true);
+            return;
+        }
+
+        SaveMirrorPrefix(showToast: false);
+        _downloadCts = new CancellationTokenSource();
+        CheckUpdateButton.IsEnabled = false;
+        InstallUpdateButton.IsEnabled = false;
+        InstallUpdateButton.Content = "下载中…";
+        CancelDownloadButton.Visibility = Visibility.Visible;
+        DownloadProgressPanel.Visibility = Visibility.Visible;
+        DownloadProgressBar.Value = 0;
+        DownloadProgressText.Text = "正在连接下载服务器…";
+
+        var progress = new Progress<UpdateDownloadProgress>(p =>
+        {
+            DownloadProgressBar.Value = p.Percentage;
+            var receivedMb = p.BytesReceived / (1024.0 * 1024.0);
+            if (p.TotalBytes > 0)
+            {
+                var totalMb = p.TotalBytes / (1024.0 * 1024.0);
+                DownloadProgressText.Text = $"正在下载 {release.TagName}：{receivedMb:0.0} / {totalMb:0.0} MB（{p.Percentage:0}%）";
+            }
+            else
+            {
+                DownloadProgressText.Text = $"正在下载 {release.TagName}：{receivedMb:0.0} MB";
+            }
+        });
+
+        try
+        {
+            var downloadedPath = await _updateService.DownloadAssetAsync(release.Asset, mirror, progress, _downloadCts.Token);
+            DownloadProgressText.Text = "校验通过，正在退出并替换程序…";
+            _updateService.LaunchUpdaterAndRestart(currentExe!, downloadedPath);
+            ExitRequested?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+            DownloadProgressText.Text = "已取消下载";
+            _toast("已取消更新下载", false);
+        }
+        catch (Exception ex)
+        {
+            DownloadProgressText.Text = $"下载失败：{ex.Message}";
+            _toast($"更新下载失败：{ex.Message}", true);
+        }
+        finally
+        {
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            CheckUpdateButton.IsEnabled = true;
+            InstallUpdateButton.IsEnabled = _availableRelease?.Asset is not null;
+            InstallUpdateButton.Content = "立即更新并重启";
+            CancelDownloadButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void CancelDownload_Click(object sender, RoutedEventArgs e)
+    {
+        _downloadCts?.Cancel();
+    }
+
+    private void OpenReleases_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var targetUrl = _availableRelease?.HtmlUrl ?? AppUpdateCore.ReleasesPageUrl;
+            AppUpdateService.OpenUrl(targetUrl);
+        }
+        catch (Exception ex)
+        {
+            _toast($"无法打开浏览器：{ex.Message}", true);
+        }
+    }
+
+    private void AutoCheckUpdatesCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing)
+        {
+            return;
+        }
+
+        _data.Settings.AutoCheckUpdates = AutoCheckUpdatesCheck.IsChecked == true;
+        _requestSave();
+    }
+
+    private void MirrorPrefixBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        SaveMirrorPrefix(showToast: false);
+    }
+
+    private void MirrorPrefixBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            SaveMirrorPrefix(showToast: true);
+            Keyboard.ClearFocus();
+        }
+    }
+
+    private void SaveMirrorPrefix_Click(object sender, RoutedEventArgs e)
+    {
+        SaveMirrorPrefix(showToast: true);
+    }
+
+    private void SaveMirrorPrefix(bool showToast)
+    {
+        if (_initializing)
+        {
+            return;
+        }
+
+        var value = MirrorPrefixBox.Text.Trim();
+        if (!AppUpdateCore.IsValidMirrorPrefix(value))
+        {
+            if (showToast)
+            {
+                _toast("镜像前缀需以 http:// 或 https:// 开头，或留空直连。", true);
+            }
+
+            return;
+        }
+
+        if (string.Equals(_data.Settings.UpdateMirrorPrefix, value, StringComparison.Ordinal))
+        {
+            if (showToast)
+            {
+                _toast("下载镜像设置已保存", false);
+            }
+
+            return;
+        }
+
+        _data.Settings.UpdateMirrorPrefix = value;
+        _requestSave();
+        if (showToast)
+        {
+            _toast(string.IsNullOrEmpty(value) ? "已恢复直连 GitHub 下载" : "下载镜像设置已保存", false);
+        }
     }
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)

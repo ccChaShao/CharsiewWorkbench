@@ -245,6 +245,92 @@
                 </StackPanel>
             </Border>
 
+            <!-- Version & update -->
+            <Border Style="{StaticResource GlassCardStyle}" Padding="22,19,22,19" Margin="0,16,0,0">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="版本与更新" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                <Border Background="{StaticResource AccentSoftBrush}" BorderBrush="{StaticResource AccentBorderBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="CurrentVersionBadge" Text="v1.0.0" FontSize="11" FontWeight="SemiBold" Foreground="#FFFFD9CB" />
+                                </Border>
+                            </StackPanel>
+                            <TextBlock x:Name="UpdateStatusText" Text="从 GitHub Releases 自动检查新版本，更新不会影响你的本地数据"
+                                       FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                            <Button x:Name="CheckUpdateButton" Content="检查更新" Style="{StaticResource SecondaryButtonStyle}" Click="CheckUpdate_Click" />
+                            <Button Content="打开 Releases" Style="{StaticResource GhostButtonStyle}" Margin="6,0,0,0" Click="OpenReleases_Click" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border x:Name="UpdateAvailablePanel" Visibility="Collapsed" Background="#1AFF7A59" BorderBrush="{StaticResource AccentBorderBrush}"
+                            BorderThickness="1" CornerRadius="14" Padding="15,13" Margin="0,14,0,0">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="UpdateReleaseTitle" Text="发现新版本" FontSize="13.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button x:Name="InstallUpdateButton" Content="立即更新并重启" Style="{StaticResource PrimaryButtonStyle}"
+                                            Padding="14,6" MinHeight="32" Click="InstallUpdate_Click" />
+                                    <Button x:Name="CancelDownloadButton" Content="取消" Style="{StaticResource GhostButtonStyle}"
+                                            Margin="6,0,0,0" Visibility="Collapsed" Click="CancelDownload_Click" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock x:Name="UpdateReleaseNotes" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap" MaxHeight="96" Margin="0,8,0,0" LineHeight="18" />
+                            <StackPanel x:Name="DownloadProgressPanel" Visibility="Collapsed" Margin="0,11,0,0">
+                                <ProgressBar x:Name="DownloadProgressBar" Style="{StaticResource ModernProgressBarStyle}" Minimum="0" Maximum="100" Value="0" />
+                                <TextBlock x:Name="DownloadProgressText" Text="准备下载…" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Height="1" Background="#1FFFFFFF" Margin="0,16,0,15" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="启动时自动检查更新" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="仅在发现新版本时轻提示，检查失败不会打扰你" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoCheckUpdatesCheck" Grid.Column="1" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
+                                  Checked="AutoCheckUpdatesCheck_Changed" Unchecked="AutoCheckUpdatesCheck_Changed" />
+                    </Grid>
+
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="132" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="下载镜像前缀" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBox x:Name="MirrorPrefixBox" Grid.Column="1" Style="{StaticResource InputTextBoxStyle}"
+                                 Height="36" Padding="11,0" FontSize="12.5" VerticalAlignment="Center"
+                                 ToolTip="可选。直连 GitHub 下载较慢时可填入代理前缀，例如 https://ghproxy.net/"
+                                 LostFocus="MirrorPrefixBox_LostFocus" KeyDown="MirrorPrefixBox_KeyDown" />
+                        <Button Grid.Column="2" Content="保存" Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="8,0,0,0" Padding="14,0" Height="36" MinHeight="36" VerticalAlignment="Center"
+                                Click="SaveMirrorPrefix_Click" />
+                    </Grid>
+                    <TextBlock Text="可选。留空则直连 GitHub；若网络较慢，可填代理前缀（如 https://ghproxy.net/）。"
+                               FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,0" />
+                </StackPanel>
+            </Border>
+
             <!-- Data & shortcuts -->
             <Border Style="{StaticResource GlassCardStyle}" Padding="22,19,22,19" Margin="0,16,0,0">
                 <StackPanel>
