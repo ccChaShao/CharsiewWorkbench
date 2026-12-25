@@ -1,0 +1,19 @@
+# .NET build & publish outputs
+bin/
+obj/
+dist/
+
+# Visual Studio / IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# OS & temp files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
