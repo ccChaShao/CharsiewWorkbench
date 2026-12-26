@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using Workbench.Core.Services;
 
 namespace Workbench.App;
 
@@ -33,10 +34,18 @@ public partial class App : Application
 
         try
         {
-            _mainWindow = new MainWindow();
+            var launchedFromAutoStart = AutoStartHelper.HasAutoStartArgument(e.Args);
+            _mainWindow = new MainWindow(launchedFromAutoStart);
             MainWindow = _mainWindow;
             StartWakeUpListener();
-            _mainWindow.Show();
+            if (_mainWindow.ShouldStartHidden)
+            {
+                _mainWindow.InitializeHidden();
+            }
+            else
+            {
+                _mainWindow.Show();
+            }
         }
         catch (Exception ex)
         {

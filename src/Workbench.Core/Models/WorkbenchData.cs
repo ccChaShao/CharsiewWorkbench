@@ -138,6 +138,7 @@ public sealed class AppSettings
     public bool Topmost { get; set; }
     public double ShortcutCardScale { get; set; } = 1.0;
     public bool MinimizeToTrayOnClose { get; set; } = true;
+    public string ToggleHotkey { get; set; } = Services.GlobalHotkeyCore.DefaultHotkey;
     public bool AutoCheckUpdates { get; set; } = true;
     public string UpdateMirrorPrefix { get; set; } = string.Empty;
     public int FocusMinutes { get; set; } = 25;

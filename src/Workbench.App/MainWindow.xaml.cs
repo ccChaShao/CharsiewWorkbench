@@ -28,10 +28,12 @@ public partial class MainWindow : Window
     private readonly CountdownView _countdownView;
     private readonly AppearanceView _appearanceView;
     private readonly TrayService _trayService;
+    private readonly GlobalHotkeyService _hotkeyService = new();
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _saveTimer;
     private readonly DispatcherTimer _toastTimer;
     private readonly RadioButton[] _navButtons;
+    private readonly bool _startHidden;
     private HwndSource? _hwndSource;
     private IntPtr _hwnd;
     private string _loadedBackgroundFile = string.Empty;
@@ -42,10 +44,11 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _allowExit;
     private bool _shownTrayHint;
+    private bool _hotkeyRecording;
     private int _currentIndex = -1;
     private int _toastVersion;
 
-    public MainWindow()
+    public MainWindow(bool launchedFromAutoStart = false)
     {
         InitializeComponent();
 
@@ -53,6 +56,7 @@ public partial class MainWindow : Window
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CharsiewWorkbench"));
         _data = _store.Load();
+        _startHidden = launchedFromAutoStart && _data.Settings.MinimizeToTrayOnClose;
 
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _saveTimer.Tick += (_, _) =>
@@ -75,6 +79,8 @@ public partial class MainWindow : Window
         _appearanceView.TraySettingChanged += UpdateCloseButtonTooltip;
         _appearanceView.HideToTrayRequested += () => HideToTray(showHint: true);
         _appearanceView.ExitRequested += ExitApplication;
+        _appearanceView.HotkeyRecordingChanged += OnHotkeyRecordingChanged;
+        _appearanceView.HotkeyChangeRequested += ApplyGlobalHotkey;
         _appearanceView.UpdateAvailableDetected += tag =>
         {
             NavUpdateDot.Visibility = Visibility.Visible;
@@ -93,7 +99,7 @@ public partial class MainWindow : Window
         Topmost = _data.Settings.Topmost;
         PinToggle.IsChecked = _data.Settings.Topmost;
         UpdateCloseButtonTooltip();
-        _trayService.UpdateState(windowVisible: true, topmost: Topmost);
+        _trayService.UpdateState(windowVisible: !_startHidden, topmost: Topmost);
         ApplyBackground(false);
         UpdateClock();
 
@@ -103,6 +109,18 @@ public partial class MainWindow : Window
         SizeChanged += (_, _) => UpdateShellGeometry();
         PreviewKeyDown += MainWindow_PreviewKeyDown;
         _clockTimer.Start();
+    }
+
+    public bool ShouldStartHidden => _startHidden;
+
+    public void InitializeHidden()
+    {
+        new WindowInteropHelper(this).EnsureHandle();
+        _trayService.UpdateState(windowVisible: false, topmost: Topmost);
+        if (_data.Settings.AutoCheckUpdates)
+        {
+            _ = CheckUpdatesOnStartupAsync();
+        }
     }
 
     private void InitializeWindowBounds()
@@ -151,6 +169,8 @@ public partial class MainWindow : Window
         _hwnd = new WindowInteropHelper(this).Handle;
         _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProc);
+        _hotkeyService.AttachWindow(_hwnd);
+        ApplyGlobalHotkey(_data.Settings.ToggleHotkey);
     }
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -199,6 +219,7 @@ public partial class MainWindow : Window
         _saveTimer.Stop();
         _toastTimer.Stop();
         _countdownView.StopTimers();
+        _hotkeyService.Dispose();
         _trayService.Dispose();
         _hwndSource?.RemoveHook(WndProc);
 
@@ -243,6 +264,60 @@ public partial class MainWindow : Window
         Activate();
         Focus();
         _trayService.UpdateState(windowVisible: true, topmost: Topmost);
+    }
+
+    private void ToggleFromHotkey()
+    {
+        if (_closing)
+        {
+            return;
+        }
+
+        if (IsVisible && WindowState != WindowState.Minimized && IsActive)
+        {
+            HideToTray(showHint: false);
+            return;
+        }
+
+        ShowFromTray();
+        var targetTab = _currentIndex >= 0 ? _currentIndex : Math.Clamp(_data.Settings.LastTab, 0, _views.Length - 1);
+        if (targetTab == 0)
+        {
+            _launcherView.FocusSearchBox();
+        }
+    }
+
+    private void OnHotkeyRecordingChanged(bool recording)
+    {
+        _hotkeyRecording = recording;
+        if (recording)
+        {
+            _hotkeyService.Unregister();
+        }
+        else
+        {
+            ApplyGlobalHotkey(_data.Settings.ToggleHotkey);
+        }
+    }
+
+    private (bool Success, string Error) ApplyGlobalHotkey(string hotkeyText)
+    {
+        var normalized = GlobalHotkeyCore.Normalize(hotkeyText);
+        if (string.IsNullOrEmpty(normalized))
+        {
+            _hotkeyService.Unregister();
+            _appearanceView.SetHotkeyStatus("当前未启用全局快捷键", isError: false);
+            return (true, string.Empty);
+        }
+
+        if (_hotkeyService.TryRegister(normalized, out var error))
+        {
+            _appearanceView.SetHotkeyStatus($"已生效：{normalized}", isError: false);
+            return (true, string.Empty);
+        }
+
+        _appearanceView.SetHotkeyStatus(error, isError: true);
+        return (false, error);
     }
 
     public void HideToTray(bool showHint)
@@ -594,6 +669,17 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == GlobalHotkeyService.WmHotKey && wParam.ToInt32() == GlobalHotkeyService.ToggleHotKeyId)
+        {
+            if (!_hotkeyRecording)
+            {
+                handled = true;
+                ToggleFromHotkey();
+            }
+
+            return IntPtr.Zero;
+        }
+
         if (msg != WmNcHitTest || _isMaximized || WindowState != WindowState.Normal)
         {
             return IntPtr.Zero;

@@ -53,7 +53,6 @@ public sealed class ShortcutCardLayoutViewModel : ObservableViewModel
     public double FallbackFontSize { get; private set; }
     public Thickness TitleMargin { get; private set; }
     public double NameFontSize { get; private set; }
-    public double PathFontSize { get; private set; }
     public double LaunchFontSize { get; private set; }
     public double LaunchArrowSize { get; private set; }
     public string LaunchText { get; private set; } = "单击启动";
@@ -88,7 +87,6 @@ public sealed class ShortcutCardLayoutViewModel : ObservableViewModel
 
         TitleMargin = new Thickness(Math.Round(9 + delta * 8), 0, 0, 0);
         NameFontSize = Math.Round(12.5 + delta * 4, 1);
-        PathFontSize = Math.Round(9.5 + delta * 2.5, 1);
         LaunchFontSize = Math.Round(10.0 + delta * 3, 1);
         LaunchArrowSize = Math.Round(11.5 + delta * 4, 1);
         LaunchText = clamped < 0.85 ? "启动" : "单击启动";

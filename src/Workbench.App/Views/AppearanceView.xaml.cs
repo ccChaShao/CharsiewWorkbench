@@ -27,6 +27,9 @@ public partial class AppearanceView : UserControl, IWorkbenchView
     private bool _checkingUpdate;
     private CancellationTokenSource? _downloadCts;
     private AppReleaseInfo? _availableRelease;
+    private bool _recordingHotkey;
+    private string _hotkeyStatus = string.Empty;
+    private bool _hotkeyStatusError;
 
     public AppearanceView(DataStore store, WorkbenchData data, Action requestSave, Action<string, bool> toast)
     {
@@ -48,10 +51,19 @@ public partial class AppearanceView : UserControl, IWorkbenchView
     public event Action? TraySettingChanged;
     public event Action? HideToTrayRequested;
     public event Action? ExitRequested;
+    public event Action<bool>? HotkeyRecordingChanged;
+    public event Func<string, (bool Success, string Error)>? HotkeyChangeRequested;
     public event Action<string>? UpdateAvailableDetected;
 
     public string Title => "外观与设置";
-    public string Subtitle => "调整背景、快捷卡片尺寸与后台托盘运行";
+    public string Subtitle => "调整背景、快捷卡片尺寸、启动与全局快捷键";
+
+    public void SetHotkeyStatus(string status, bool isError)
+    {
+        _hotkeyStatus = status ?? string.Empty;
+        _hotkeyStatusError = isError;
+        UpdateHotkeyUI();
+    }
 
     public void Activate()
     {
@@ -71,10 +83,12 @@ public partial class AppearanceView : UserControl, IWorkbenchView
         BlurSlider.Value = settings.BackgroundBlur;
         CardScaleSlider.Value = settings.ShortcutCardScale;
         MinimizeToTrayCheck.IsChecked = settings.MinimizeToTrayOnClose;
+        AutoStartCheck.IsChecked = AutoStartService.IsEnabled();
         AutoCheckUpdatesCheck.IsChecked = settings.AutoCheckUpdates;
         MirrorPrefixBox.Text = settings.UpdateMirrorPrefix;
         UpdateValueTexts();
         UpdateCardScaleReadout(settings.ShortcutCardScale);
+        UpdateHotkeyUI();
         for (var i = 0; i < _presetTiles.Length; i++)
         {
             _presetTiles[i].IsChecked = !hasCustom && i == settings.BackgroundPreset;
@@ -282,6 +296,140 @@ public partial class AppearanceView : UserControl, IWorkbenchView
         _toast(_data.Settings.MinimizeToTrayOnClose
             ? "已开启关闭时保持后台运行（系统托盘）"
             : "已关闭后台驻留，点击关闭按钮将直接退出", false);
+    }
+
+    private void AutoStartCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing)
+        {
+            return;
+        }
+
+        var enable = AutoStartCheck.IsChecked == true;
+        if (!AutoStartService.SetEnabled(enable, out var error))
+        {
+            _initializing = true;
+            AutoStartCheck.IsChecked = !enable;
+            _initializing = false;
+            _toast(error, true);
+            return;
+        }
+
+        _toast(enable ? "已开启开机自动启动" : "已关闭开机自动启动", false);
+    }
+
+    private void UpdateHotkeyUI()
+    {
+        var hotkey = _data.Settings.ToggleHotkey;
+        if (!_recordingHotkey)
+        {
+            HotkeyBox.Text = string.IsNullOrEmpty(hotkey) ? "未启用" : hotkey;
+        }
+
+        ClearHotkeyButton.IsEnabled = !string.IsNullOrEmpty(hotkey);
+        HotkeyStatusText.Text = string.IsNullOrEmpty(_hotkeyStatus)
+            ? (string.IsNullOrEmpty(hotkey) ? "当前未启用全局快捷键" : $"当前快捷键：{hotkey}")
+            : _hotkeyStatus;
+        HotkeyStatusText.Foreground = (System.Windows.Media.Brush)FindResource(
+            _hotkeyStatusError ? "DangerBrush" : (string.IsNullOrEmpty(hotkey) ? "TextMutedBrush" : "SuccessBrush"));
+    }
+
+    private void HotkeyBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _recordingHotkey = true;
+        HotkeyBox.Text = "请按下快捷键…";
+        HotkeyRecordingChanged?.Invoke(true);
+    }
+
+    private void HotkeyBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (!_recordingHotkey)
+        {
+            return;
+        }
+
+        _recordingHotkey = false;
+        UpdateHotkeyUI();
+        HotkeyRecordingChanged?.Invoke(false);
+    }
+
+    private void HotkeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        e.Handled = true;
+
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var modifiers = Keyboard.Modifiers;
+        var ctrl = (modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        var alt = (modifiers & ModifierKeys.Alt) == ModifierKeys.Alt;
+        var shift = (modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+        var win = (modifiers & ModifierKeys.Windows) == ModifierKeys.Windows
+            || Keyboard.IsKeyDown(Key.LWin)
+            || Keyboard.IsKeyDown(Key.RWin);
+
+        if (!ctrl && !alt && !shift && !win && key == Key.Escape)
+        {
+            Keyboard.ClearFocus();
+            return;
+        }
+
+        if (!ctrl && !alt && !shift && !win && key is Key.Back or Key.Delete)
+        {
+            _recordingHotkey = false;
+            Keyboard.ClearFocus();
+            ApplyHotkey(string.Empty);
+            return;
+        }
+
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        if (GlobalHotkeyCore.IsModifierKey(virtualKey))
+        {
+            var pending = new List<string>(4);
+            if (ctrl) pending.Add("Ctrl");
+            if (alt) pending.Add("Alt");
+            if (shift) pending.Add("Shift");
+            if (win) pending.Add("Win");
+            HotkeyBox.Text = pending.Count > 0 ? string.Join("+", pending) + "+…" : "请按下快捷键…";
+            return;
+        }
+
+        if (!GlobalHotkeyCore.TryCreateFromVirtualKey(ctrl, alt, shift, win, virtualKey, out var gesture, out var error) || gesture is null)
+        {
+            SetHotkeyStatus(error ?? "不支持该按键组合。", isError: true);
+            HotkeyBox.Text = "请按下快捷键…";
+            return;
+        }
+
+        _recordingHotkey = false;
+        Keyboard.ClearFocus();
+        ApplyHotkey(gesture.DisplayText);
+    }
+
+    private void ResetHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyHotkey(GlobalHotkeyCore.DefaultHotkey);
+    }
+
+    private void ClearHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        ApplyHotkey(string.Empty);
+    }
+
+    private void ApplyHotkey(string newHotkey)
+    {
+        var previous = _data.Settings.ToggleHotkey;
+        var result = HotkeyChangeRequested?.Invoke(newHotkey) ?? (Success: true, Error: string.Empty);
+        if (!result.Success)
+        {
+            HotkeyChangeRequested?.Invoke(previous);
+            SetHotkeyStatus(result.Error, isError: true);
+            _toast(result.Error, true);
+            return;
+        }
+
+        _data.Settings.ToggleHotkey = newHotkey;
+        _requestSave();
+        UpdateHotkeyUI();
+        _toast(string.IsNullOrEmpty(newHotkey) ? "已停用全局唤出快捷键" : $"全局唤出快捷键已设为 {newHotkey}", false);
     }
 
     private void HideToTray_Click(object sender, RoutedEventArgs e)

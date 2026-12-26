@@ -32,6 +32,7 @@ public partial class LauncherView : UserControl, IWorkbenchView
 
     private ShortcutChipKind _filterKind = ShortcutChipKind.All;
     private Guid? _filterCategoryId;
+    private string _searchQuery = string.Empty;
 
     private ShortcutItemViewModel? _pressedItem;
     private FrameworkElement? _pressedSlot;
@@ -78,6 +79,18 @@ public partial class LauncherView : UserControl, IWorkbenchView
     {
     }
 
+    public void FocusSearchBox()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            SearchBox.Focus();
+            if (!string.IsNullOrEmpty(SearchBox.Text))
+            {
+                SearchBox.SelectAll();
+            }
+        });
+    }
+
     public void Refresh()
     {
         var categories = _data.ShortcutCategories;
@@ -90,6 +103,8 @@ public partial class LauncherView : UserControl, IWorkbenchView
 
         var ordered = ShortcutOrganizer.GetOrdered(_data);
         var uncategorized = ordered.Where(s => s.CategoryId is null).ToList();
+        var isSearching = _searchQuery.Length > 0;
+        var filteredAll = isSearching ? ShortcutOrganizer.FilterByName(ordered, _searchQuery) : ordered;
 
         _chips.Clear();
         if (hasCategories)
@@ -104,7 +119,7 @@ public partial class LauncherView : UserControl, IWorkbenchView
             _chips.Add(new ShortcutCategoryChipViewModel(ShortcutChipKind.Uncategorized, null, UncategorizedName, uncategorized.Count));
             foreach (var chip in _chips)
             {
-                chip.IsSelected = chip.Kind == _filterKind && chip.CategoryId == _filterCategoryId;
+                chip.IsSelected = !isSearching && chip.Kind == _filterKind && chip.CategoryId == _filterCategoryId;
             }
         }
 
@@ -113,35 +128,65 @@ public partial class LauncherView : UserControl, IWorkbenchView
         ManageCategoriesText.Text = hasCategories ? "管理分类" : "＋ 新建分类";
 
         _sections.Clear();
-        switch (_filterKind)
+        if (isSearching)
         {
-            case ShortcutChipKind.All when !hasCategories:
-                if (ordered.Count > 0)
+            if (!hasCategories)
+            {
+                if (filteredAll.Count > 0)
                 {
-                    _sections.Add(CreateSection(null, UncategorizedName, false, ordered));
+                    _sections.Add(CreateSection(null, UncategorizedName, false, filteredAll));
                 }
-
-                break;
-            case ShortcutChipKind.All:
+            }
+            else
+            {
                 foreach (var category in categories)
                 {
-                    _sections.Add(CreateSection(category.Id, category.Name, true, ordered.Where(s => s.CategoryId == category.Id)));
+                    var matches = filteredAll.Where(s => s.CategoryId == category.Id).ToList();
+                    if (matches.Count > 0)
+                    {
+                        _sections.Add(CreateSection(category.Id, category.Name, true, matches));
+                    }
                 }
 
-                if (uncategorized.Count > 0)
+                var matchedUncategorized = filteredAll.Where(s => s.CategoryId is null).ToList();
+                if (matchedUncategorized.Count > 0)
                 {
-                    _sections.Add(CreateSection(null, UncategorizedName, true, uncategorized));
+                    _sections.Add(CreateSection(null, UncategorizedName, true, matchedUncategorized));
                 }
+            }
+        }
+        else
+        {
+            switch (_filterKind)
+            {
+                case ShortcutChipKind.All when !hasCategories:
+                    if (ordered.Count > 0)
+                    {
+                        _sections.Add(CreateSection(null, UncategorizedName, false, ordered));
+                    }
 
-                break;
-            default:
-                var filtered = ordered.Where(s => s.CategoryId == _filterCategoryId).ToList();
-                if (filtered.Count > 0)
-                {
-                    _sections.Add(CreateSection(_filterCategoryId, GetCategoryDisplayName(_filterCategoryId), false, filtered));
-                }
+                    break;
+                case ShortcutChipKind.All:
+                    foreach (var category in categories)
+                    {
+                        _sections.Add(CreateSection(category.Id, category.Name, true, ordered.Where(s => s.CategoryId == category.Id)));
+                    }
 
-                break;
+                    if (uncategorized.Count > 0)
+                    {
+                        _sections.Add(CreateSection(null, UncategorizedName, true, uncategorized));
+                    }
+
+                    break;
+                default:
+                    var filtered = ordered.Where(s => s.CategoryId == _filterCategoryId).ToList();
+                    if (filtered.Count > 0)
+                    {
+                        _sections.Add(CreateSection(_filterCategoryId, GetCategoryDisplayName(_filterCategoryId), false, filtered));
+                    }
+
+                    break;
+            }
         }
 
         var showList = _sections.Count > 0;
@@ -152,15 +197,28 @@ public partial class LauncherView : UserControl, IWorkbenchView
             UpdateEmptyPanel();
         }
 
-        HintText.Text = ordered.Count == 0
-            ? "把程序拖到这里即可自动添加，也可以点击右侧按钮手动添加"
-            : hasCategories
-                ? $"共 {ordered.Count} 个快捷方式 · 按住卡片拖动调整位置，拖到分类标签上即可归类"
-                : $"共 {ordered.Count} 个快捷方式 · 按住卡片拖动可调整位置，右上角可编辑名称和图标";
+        HintText.Text = isSearching
+            ? $"搜索「{_searchQuery}」：找到 {filteredAll.Count} / {ordered.Count} 个快捷方式 · 按 Esc 清空"
+            : ordered.Count == 0
+                ? "把程序拖到这里即可自动添加，也可以点击右侧按钮手动添加"
+                : hasCategories
+                    ? $"共 {ordered.Count} 个快捷方式 · 按住卡片拖动调整位置，拖到分类标签上即可归类"
+                    : $"共 {ordered.Count} 个快捷方式 · 按住卡片拖动可调整位置，右上角可编辑名称和图标";
     }
 
     private void UpdateEmptyPanel()
     {
+        if (_searchQuery.Length > 0)
+        {
+            EmptyTitle.Text = $"没有找到与「{_searchQuery}」匹配的程序";
+            EmptyDescription.Text = "换个关键词试试，或按 Esc 清空搜索查看全部快捷启动。";
+            EmptyAddButton.Visibility = Visibility.Collapsed;
+            EmptyClearSearchButton.Visibility = Visibility.Visible;
+            return;
+        }
+
+        EmptyAddButton.Visibility = Visibility.Visible;
+        EmptyClearSearchButton.Visibility = Visibility.Collapsed;
         switch (_filterKind)
         {
             case ShortcutChipKind.Category:
@@ -216,8 +274,50 @@ public partial class LauncherView : UserControl, IWorkbenchView
 
         _filterKind = chip.Kind;
         _filterCategoryId = chip.CategoryId;
+        if (_searchQuery.Length > 0)
+        {
+            SearchBox.Clear();
+            return;
+        }
+
         Refresh();
         ItemsScroll.ScrollToTop();
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var text = SearchBox.Text ?? string.Empty;
+        SearchPlaceholder.Visibility = text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearchButton.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        _searchQuery = text.Trim();
+        Refresh();
+        ItemsScroll.ScrollToTop();
+    }
+
+    private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && !string.IsNullOrEmpty(SearchBox.Text))
+        {
+            SearchBox.Clear();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Enter && _searchQuery.Length > 0)
+        {
+            var firstMatch = _sections.SelectMany(s => s.Items).FirstOrDefault();
+            if (firstMatch is not null)
+            {
+                LaunchShortcut(firstMatch);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Clear();
+        SearchBox.Focus();
     }
 
     private void ManageCategories_Click(object sender, RoutedEventArgs e)
@@ -351,6 +451,11 @@ public partial class LauncherView : UserControl, IWorkbenchView
             return;
         }
 
+        LaunchShortcut(vm);
+    }
+
+    private void LaunchShortcut(ShortcutItemViewModel vm)
+    {
         var item = vm.Model;
         if (!System.IO.File.Exists(item.TargetPath) && !System.IO.Directory.Exists(item.TargetPath))
         {
@@ -403,7 +508,7 @@ public partial class LauncherView : UserControl, IWorkbenchView
 
     private void CardSlot_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        if (_pressedItem is null || _pressedSlot is null || _draggingId is not null)
+        if (_searchQuery.Length > 0 || _pressedItem is null || _pressedSlot is null || _draggingId is not null)
         {
             return;
         }

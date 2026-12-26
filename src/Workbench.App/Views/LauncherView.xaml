@@ -137,10 +137,6 @@
                                                FontSize="{Binding CardLayout.NameFontSize, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"
                                                TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding TargetPath}"
-                                               FontSize="{Binding CardLayout.PathFontSize, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                               Foreground="{StaticResource TextMutedBrush}"
-                                               TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
                                 </StackPanel>
                             </Grid>
                             <Grid Grid.Row="2">
@@ -213,6 +209,7 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Center">
                     <Path Data="M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z"
@@ -223,7 +220,28 @@
                     <TextBlock Text="把常用程序放在这里" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
                     <TextBlock x:Name="HintText" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <Button Grid.Column="2" Content="＋ 添加快捷启动" Style="{StaticResource PrimaryButtonStyle}" VerticalAlignment="Center" Click="Add_Click" />
+                <Grid Grid.Column="2" Width="220" Height="36" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchBox" Style="{StaticResource InputTextBoxStyle}"
+                             FontSize="12.5" Padding="32,0,30,0"
+                             TextChanged="SearchBox_TextChanged"
+                             PreviewKeyDown="SearchBox_PreviewKeyDown"
+                             ToolTip="按名称筛选快捷启动 · 回车启动第一个匹配项 · Esc 清空" />
+                    <Path Data="M11,11 m-6.5,0 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 M16,16 L20.5,20.5"
+                          Width="14" Height="14" Stretch="Uniform" Stroke="{StaticResource TextMutedBrush}" StrokeThickness="1.9"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"
+                          HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0" />
+                    <TextBlock x:Name="SearchPlaceholder" Text="按名称搜索…" FontSize="12.5"
+                               Foreground="{StaticResource TextMutedBrush}" IsHitTestVisible="False"
+                               VerticalAlignment="Center" Margin="33,0,28,0" />
+                    <Button x:Name="ClearSearchButton" Style="{StaticResource SmallIconButtonStyle}"
+                            Width="22" Height="22" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"
+                            Visibility="Collapsed" Click="ClearSearch_Click" ToolTip="清空搜索">
+                        <Path Data="M7,7 L17,17 M17,7 L7,17" Width="9" Height="9" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                    </Button>
+                </Grid>
+                <Button Grid.Column="3" Content="＋ 添加快捷启动" Style="{StaticResource PrimaryButtonStyle}" VerticalAlignment="Center" Click="Add_Click" />
             </Grid>
         </Border>
 
@@ -317,6 +335,7 @@
                 <TextBlock x:Name="EmptyDescription" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}"
                            TextAlignment="Center" TextWrapping="Wrap" LineHeight="21" Margin="0,8,0,0" />
                 <Button x:Name="EmptyAddButton" Content="＋ 添加第一个程序" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Center" Margin="0,18,0,0" Click="Add_Click" />
+                <Button x:Name="EmptyClearSearchButton" Content="清空搜索" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Center" Margin="0,18,0,0" Visibility="Collapsed" Click="ClearSearch_Click" />
             </StackPanel>
 
             <Grid x:Name="DropOverlay" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="50">

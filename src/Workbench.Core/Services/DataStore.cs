@@ -89,6 +89,7 @@ public sealed class DataStore
         settings.ShortcutCardScale = Math.Round(
             Math.Clamp(double.IsFinite(settings.ShortcutCardScale) ? settings.ShortcutCardScale : 1.0, 0.75, 1.25),
             2);
+        settings.ToggleHotkey = GlobalHotkeyCore.Normalize(settings.ToggleHotkey);
         settings.UpdateMirrorPrefix = (settings.UpdateMirrorPrefix ?? string.Empty).Trim();
         settings.FocusMinutes = Math.Clamp(settings.FocusMinutes, 1, 180);
         settings.LastTab = Math.Clamp(settings.LastTab, 0, 4);

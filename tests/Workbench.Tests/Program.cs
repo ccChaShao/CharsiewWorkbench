@@ -485,6 +485,79 @@ Add("Release 重定向 URL 解析与无 API 兜底结果正确", () =>
     Assert(!fallbackSame.HasUpdate, "相同版本不应提示更新");
 });
 
+Add("全局快捷键解析、规范化与持久化正确", () =>
+{
+    Assert(GlobalHotkeyCore.TryParse("alt + ctrl + space", out var g1) && g1 is not null, "应支持乱序与大小写不敏感解析");
+    Assert(g1!.DisplayText == "Ctrl+Alt+Space", "规范化顺序应为 Ctrl+Alt+Shift+Win+Key");
+    Assert(g1.VirtualKey == 0x20, "Space 虚拟键码应为 0x20");
+    Assert(g1.Win32Modifiers == (GlobalHotkeyCore.ModControl | GlobalHotkeyCore.ModAlt | GlobalHotkeyCore.ModNoRepeat), "Win32 修饰键位掩码不正确");
+
+    Assert(GlobalHotkeyCore.TryParse("shift+win+k", out var g2) && g2!.DisplayText == "Shift+Win+K", "Win+Shift 组合解析失败");
+    Assert(GlobalHotkeyCore.TryParse("f8", out var g3) && g3!.DisplayText == "F8", "功能键应允许单独绑定");
+    Assert(GlobalHotkeyCore.TryParse("ctrl+spacebar", out var g4) && g4!.DisplayText == "Ctrl+Space", "Spacebar 别名应规范化");
+    Assert(GlobalHotkeyCore.TryParse("alt+return", out var g5) && g5!.DisplayText == "Alt+Enter", "Return 别名应规范化");
+
+    Assert(!GlobalHotkeyCore.TryParse("Space", out _), "无修饰键的 Space 不应允许");
+    Assert(!GlobalHotkeyCore.TryParse("A", out _), "无修饰键的字母键不应允许");
+    Assert(!GlobalHotkeyCore.TryParse("Ctrl+Alt", out _), "纯修饰键不应允许");
+    Assert(!GlobalHotkeyCore.TryParse("", out _), "空字符串不应解析成功");
+    Assert(!GlobalHotkeyCore.TryCreateFromVirtualKey(true, false, false, false, 0x11, out _, out _), "Ctrl 本身不能作为主键");
+
+    Assert(GlobalHotkeyCore.Normalize("  invalid+key ") == string.Empty, "非法快捷键规范化应为空");
+    Assert(GlobalHotkeyCore.Normalize("ALT+SHIFT+q") == "Alt+Shift+Q", "合法快捷键规范化失败");
+
+    var dir = TestDir();
+    try
+    {
+        var store = new DataStore(dir);
+        var data = store.Load(new DateTime(2026, 12, 26));
+        Assert(data.Settings.ToggleHotkey == GlobalHotkeyCore.DefaultHotkey, "默认快捷键应为 Ctrl+Alt+Space");
+
+        data.Settings.ToggleHotkey = "win+shift+o";
+        store.Save(data);
+        var reloaded = store.Load();
+        Assert(reloaded.Settings.ToggleHotkey == "Shift+Win+O", "快捷键保存后应规范化并完整还原");
+
+        reloaded.Settings.ToggleHotkey = string.Empty;
+        store.Save(reloaded);
+        var disabled = store.Load();
+        Assert(disabled.Settings.ToggleHotkey == string.Empty, "清空后的停用状态不应被默认值覆盖");
+    }
+    finally { DeleteDir(dir); }
+});
+
+Add("开机自启命令生成、路径解析与参数检测正确", () =>
+{
+    var exePath = @"D:\我的 工具\叉烧工作台.exe";
+    var cmd = AutoStartHelper.BuildCommand(exePath);
+    Assert(cmd == $"\"{Path.GetFullPath(exePath)}\" {AutoStartHelper.AutoStartArgument}", "命令应包含引号包裹路径与 --autostart 参数");
+    Assert(AutoStartHelper.TryExtractExecutablePath(cmd, out var extracted) && extracted == Path.GetFullPath(exePath), "应能从带引号命令提取路径");
+    Assert(AutoStartHelper.MatchesExecutable(cmd, exePath.ToUpperInvariant()), "路径匹配应忽略大小写");
+    Assert(!AutoStartHelper.MatchesExecutable(cmd, @"D:\其他\叉烧工作台.exe"), "不同路径不应匹配");
+    Assert(AutoStartHelper.TryExtractExecutablePath(@"C:\App\tool.exe --autostart", out var unquoted) && unquoted == @"C:\App\tool.exe", "无引号命令解析失败");
+    Assert(!AutoStartHelper.TryExtractExecutablePath("\"C:\\broken.exe", out _), "未闭合引号应解析失败");
+    Assert(AutoStartHelper.HasAutoStartArgument(new[] { "--foo", "--AUTOSTART" }), "应忽略大小写识别 --autostart 参数");
+    Assert(!AutoStartHelper.HasAutoStartArgument(new[] { "--foo" }), "无自启参数应返回 false");
+    Assert(!AutoStartHelper.HasAutoStartArgument(null), "空参数数组应返回 false");
+});
+
+Add("快捷启动支持按名称忽略大小写搜索", () =>
+{
+    var items = new List<ShortcutItem>
+    {
+        new() { Name = "VS Code", TargetPath = @"C:\Tools\code.exe", SortOrder = 0 },
+        new() { Name = "微信办公版", TargetPath = @"C:\Tools\WeChat.exe", SortOrder = 1 },
+        new() { Name = "Chrome 浏览器", TargetPath = @"C:\Tools\chrome.exe", SortOrder = 2 },
+    };
+
+    Assert(ShortcutOrganizer.FilterByName(items, "").Count == 3, "空搜索应返回全部");
+    Assert(ShortcutOrganizer.FilterByName(items, "   ").Count == 3, "空白搜索应返回全部");
+    Assert(string.Join(",", ShortcutOrganizer.FilterByName(items, "code").Select(i => i.Name)) == "VS Code", "英文子串应忽略大小写匹配");
+    Assert(string.Join(",", ShortcutOrganizer.FilterByName(items, " 微信 ").Select(i => i.Name)) == "微信办公版", "中文搜索应去除首尾空白");
+    Assert(ShortcutOrganizer.FilterByName(items, "WeChat").Count == 0, "按名称搜索不应匹配文件路径");
+    Assert(ShortcutOrganizer.FilterByName(items, "不存在").Count == 0, "无匹配时应返回空列表");
+});
+
 var failed = 0;
 foreach (var (name, body) in tests)
 {

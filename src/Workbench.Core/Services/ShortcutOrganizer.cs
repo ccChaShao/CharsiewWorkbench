@@ -22,6 +22,21 @@ public static class ShortcutOrganizer
         return GetOrdered(data).Where(s => s.CategoryId == categoryId).ToList();
     }
 
+    public static IReadOnlyList<ShortcutItem> FilterByName(IEnumerable<ShortcutItem> items, string? query)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var trimmed = (query ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            return items.ToList();
+        }
+
+        return items
+            .Where(item => !string.IsNullOrEmpty(item.Name)
+                && item.Name.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
     public static bool CategoryExists(WorkbenchData data, Guid? categoryId)
     {
         ArgumentNullException.ThrowIfNull(data);

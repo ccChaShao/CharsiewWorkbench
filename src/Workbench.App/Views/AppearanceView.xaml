@@ -242,6 +242,52 @@
                         <Button Content="立即隐藏到后台" Style="{StaticResource SecondaryButtonStyle}" Click="HideToTray_Click" />
                         <Button Content="彻底退出程序" Style="{StaticResource DangerGhostButtonStyle}" Margin="8,0,0,0" Click="ExitApp_Click" />
                     </StackPanel>
+
+                    <Border Height="1" Background="#1FFFFFFF" Margin="0,17,0,16" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="开机自动启动" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="登录 Windows 后自动启动叉烧工作台（开启后台驻留时将静默隐藏到系统托盘）。"
+                                       FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <CheckBox x:Name="AutoStartCheck" Grid.Column="1" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
+                                  Checked="AutoStartCheck_Changed" Unchecked="AutoStartCheck_Changed" />
+                    </Grid>
+
+                    <Border Height="1" Background="#1FFFFFFF" Margin="0,17,0,16" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="全局唤出快捷键" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="点击右侧输入框后按下组合键即可绑定，随时唤出或隐藏窗口；按 Backspace 清空，按 Esc 取消。"
+                                       FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            <TextBlock x:Name="HotkeyStatusText" Text="已生效" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,5,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBox x:Name="HotkeyBox" Style="{StaticResource InputTextBoxStyle}"
+                                     Width="168" Height="36" Padding="11,0" FontSize="12.5" FontWeight="SemiBold"
+                                     IsReadOnly="True" Cursor="Hand" TextAlignment="Center"
+                                     GotKeyboardFocus="HotkeyBox_GotKeyboardFocus"
+                                     LostKeyboardFocus="HotkeyBox_LostKeyboardFocus"
+                                     PreviewKeyDown="HotkeyBox_PreviewKeyDown"
+                                     ToolTip="点击后按下新的快捷键组合" />
+                            <Button Content="默认" Style="{StaticResource SecondaryButtonStyle}"
+                                    Margin="8,0,0,0" Padding="12,0" Height="36" MinHeight="36"
+                                    Click="ResetHotkey_Click" ToolTip="恢复默认快捷键 Ctrl+Alt+Space" />
+                            <Button x:Name="ClearHotkeyButton" Content="清除" Style="{StaticResource GhostButtonStyle}"
+                                    Margin="4,0,0,0" Padding="10,0" Height="36" MinHeight="36"
+                                    Click="ClearHotkey_Click" ToolTip="停用全局唤出快捷键" />
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
 
