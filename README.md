@@ -60,7 +60,7 @@
 dotnet run --project tests\Workbench.Tests\Workbench.Tests.csproj -c Release
 
 # 发布单文件独立 exe 到 dist\叉烧工作台.exe
-dotnet publish src\Workbench.App\Workbench.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o dist
+dotnet publish src\Workbench.App\Workbench.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o dist
 ```
 
 ## 自动发版（GitHub Actions）

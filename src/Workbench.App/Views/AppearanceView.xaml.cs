@@ -547,18 +547,46 @@ public partial class AppearanceView : UserControl, IWorkbenchView
         DownloadProgressBar.Value = 0;
         DownloadProgressText.Text = "正在连接下载服务器…";
 
+        long speedSampleBytes = -1;
+        var speedSampleTick = 0L;
+        double smoothedBytesPerSec = 0;
         var progress = new Progress<UpdateDownloadProgress>(p =>
         {
             DownloadProgressBar.Value = p.Percentage;
-            var receivedMb = p.BytesReceived / (1024.0 * 1024.0);
-            if (p.TotalBytes > 0)
+            var now = Environment.TickCount64;
+            if (speedSampleBytes < 0 || p.BytesReceived < speedSampleBytes)
             {
-                var totalMb = p.TotalBytes / (1024.0 * 1024.0);
-                DownloadProgressText.Text = $"正在下载 {release.TagName}：{receivedMb:0.0} / {totalMb:0.0} MB（{p.Percentage:0}%）";
+                speedSampleBytes = p.BytesReceived;
+                speedSampleTick = now;
+                smoothedBytesPerSec = 0;
             }
             else
             {
-                DownloadProgressText.Text = $"正在下载 {release.TagName}：{receivedMb:0.0} MB";
+                var elapsedMs = now - speedSampleTick;
+                if (elapsedMs >= 500)
+                {
+                    var instant = (p.BytesReceived - speedSampleBytes) * 1000.0 / elapsedMs;
+                    smoothedBytesPerSec = smoothedBytesPerSec <= 0
+                        ? instant
+                        : smoothedBytesPerSec * 0.65 + instant * 0.35;
+                    speedSampleBytes = p.BytesReceived;
+                    speedSampleTick = now;
+                }
+            }
+
+            var receivedMb = p.BytesReceived / (1024.0 * 1024.0);
+            var suffix = p.Resumed ? " · 已续传" : string.Empty;
+            var speedText = smoothedBytesPerSec >= 1024
+                ? $" · {smoothedBytesPerSec / (1024.0 * 1024.0):0.00} MB/s"
+                : string.Empty;
+            if (p.TotalBytes > 0)
+            {
+                var totalMb = p.TotalBytes / (1024.0 * 1024.0);
+                DownloadProgressText.Text = $"正在下载 {release.TagName}：{receivedMb:0.0} / {totalMb:0.0} MB（{p.Percentage:0}%）{speedText}{suffix}";
+            }
+            else
+            {
+                DownloadProgressText.Text = $"正在下载 {release.TagName}：{receivedMb:0.0} MB{speedText}{suffix}";
             }
         });
 
@@ -571,8 +599,8 @@ public partial class AppearanceView : UserControl, IWorkbenchView
         }
         catch (OperationCanceledException)
         {
-            DownloadProgressText.Text = "已取消下载";
-            _toast("已取消更新下载", false);
+            DownloadProgressText.Text = "已取消下载（已保留进度，下次可续传）";
+            _toast("已取消更新下载，下次可继续下载", false);
         }
         catch (Exception ex)
         {

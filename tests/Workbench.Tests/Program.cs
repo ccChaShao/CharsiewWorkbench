@@ -485,6 +485,32 @@ Add("Release 重定向 URL 解析与无 API 兜底结果正确", () =>
     Assert(!fallbackSame.HasUpdate, "相同版本不应提示更新");
 });
 
+Add("断点续传状态决策正确", () =>
+{
+    Assert(AppUpdateCore.ShouldResetPartialDownload(0, 1000), "空文件应重置");
+    Assert(AppUpdateCore.ShouldResetPartialDownload(1001, 1000), "超出预期大小应重置");
+    Assert(!AppUpdateCore.ShouldResetPartialDownload(500, 1000), "合法部分文件应保留");
+    Assert(!AppUpdateCore.ShouldResetPartialDownload(500, 0), "未知总大小时应保留部分文件");
+
+    var append = AppUpdateCore.ResolveDownloadResume(206, 500, 500, 500, 1000, 1000);
+    Assert(append.Action == DownloadResumeAction.Append && append.StartOffset == 500 && append.TotalBytes == 1000, "匹配的 206 应追加下载");
+
+    var fallback200 = AppUpdateCore.ResolveDownloadResume(200, 500, 1000, null, null, 1000);
+    Assert(fallback200.Action == DownloadResumeAction.Restart && fallback200.StartOffset == 0 && fallback200.TotalBytes == 1000, "服务端返回 200 应从头覆盖下载");
+
+    var mismatchRange = AppUpdateCore.ResolveDownloadResume(206, 500, 800, 200, 1000, 1000);
+    Assert(mismatchRange.Action == DownloadResumeAction.Restart && mismatchRange.StartOffset == 0, "Range 起始偏移不匹配时应从头下载");
+
+    var changedAsset = AppUpdateCore.ResolveDownloadResume(206, 500, 700, 500, 1200, 1000);
+    Assert(changedAsset.Action == DownloadResumeAction.Restart && changedAsset.StartOffset == 0, "远端总大小与预期不一致时应从头下载");
+
+    var complete416 = AppUpdateCore.ResolveDownloadResume(416, 1000, null, null, 1000, 1000);
+    Assert(complete416.Action == DownloadResumeAction.AlreadyComplete, "416 且大小一致应直接校验完成");
+
+    var stale416 = AppUpdateCore.ResolveDownloadResume(416, 1200, null, null, 1000, 1000);
+    Assert(stale416.Action == DownloadResumeAction.Restart && stale416.StartOffset == 0, "416 且大小不一致应从头重试");
+});
+
 Add("全局快捷键解析、规范化与持久化正确", () =>
 {
     Assert(GlobalHotkeyCore.TryParse("alt + ctrl + space", out var g1) && g1 is not null, "应支持乱序与大小写不敏感解析");

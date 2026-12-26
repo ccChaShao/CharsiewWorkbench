@@ -8,7 +8,7 @@ using Workbench.Core.Services;
 
 namespace Workbench.App.Services;
 
-public sealed record UpdateDownloadProgress(long BytesReceived, long TotalBytes)
+public sealed record UpdateDownloadProgress(long BytesReceived, long TotalBytes, bool Resumed = false)
 {
     public double Percentage => TotalBytes > 0 ? Math.Clamp(BytesReceived * 100.0 / TotalBytes, 0, 100) : 0;
 }
@@ -176,22 +176,101 @@ public sealed class AppUpdateService
 
         var tempPath = Path.Combine(_updatesDirectory, safeName + ".download");
         var finalPath = Path.Combine(_updatesDirectory, safeName);
-        TryDelete(tempPath);
         TryDelete(finalPath);
 
+        long existingBytes = 0;
+        if (File.Exists(tempPath))
+        {
+            existingBytes = new FileInfo(tempPath).Length;
+            if (AppUpdateCore.ShouldResetPartialDownload(existingBytes, asset.SizeBytes)
+                || (existingBytes >= 2 && !await HasValidExecutableHeaderAsync(tempPath, cancellationToken)))
+            {
+                TryDelete(tempPath);
+                existingBytes = 0;
+            }
+            else if (asset.SizeBytes > 0 && existingBytes == asset.SizeBytes)
+            {
+                if (await HasValidExecutableHeaderAsync(tempPath, cancellationToken))
+                {
+                    progress?.Report(new UpdateDownloadProgress(existingBytes, existingBytes, Resumed: true));
+                    File.Move(tempPath, finalPath, overwrite: true);
+                    return finalPath;
+                }
+
+                TryDelete(tempPath);
+                existingBytes = 0;
+            }
+        }
+
         var downloadUrl = AppUpdateCore.ApplyMirrorPrefix(asset.DownloadUrl, mirrorPrefix);
-        try
+        for (var attempt = 0; attempt < 2; attempt++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
-            using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            if (existingBytes > 0)
+            {
+                request.Headers.Range = new RangeHeaderValue(existingBytes, null);
+            }
 
-            var totalBytes = response.Content.Headers.ContentLength ?? asset.SizeBytes;
+            using var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            var statusCode = (int)response.StatusCode;
+            if (statusCode is not (200 or 206 or 416))
+            {
+                response.EnsureSuccessStatusCode();
+            }
+
+            var contentRange = response.Content.Headers.ContentRange;
+            var decision = AppUpdateCore.ResolveDownloadResume(
+                statusCode,
+                existingBytes,
+                response.Content.Headers.ContentLength,
+                contentRange?.From,
+                contentRange?.Length,
+                asset.SizeBytes);
+
+            if (decision.Action == DownloadResumeAction.AlreadyComplete)
+            {
+                if (await HasValidExecutableHeaderAsync(tempPath, cancellationToken))
+                {
+                    progress?.Report(new UpdateDownloadProgress(existingBytes, existingBytes, Resumed: true));
+                    File.Move(tempPath, finalPath, overwrite: true);
+                    return finalPath;
+                }
+
+                TryDelete(tempPath);
+                existingBytes = 0;
+                if (attempt == 0)
+                {
+                    continue;
+                }
+
+                throw new InvalidOperationException("下载内容不是有效的 Windows 程序，可能镜像地址异常。");
+            }
+
+            if (statusCode == 416 && decision.Action == DownloadResumeAction.Restart)
+            {
+                TryDelete(tempPath);
+                existingBytes = 0;
+                if (attempt == 0)
+                {
+                    continue;
+                }
+
+                throw new InvalidOperationException("下载断点已失效，请重试。");
+            }
+
+            var resumed = decision.Action == DownloadResumeAction.Append;
+            var totalBytes = decision.TotalBytes;
+            long received = resumed ? decision.StartOffset : 0;
+            var fileMode = resumed ? FileMode.Append : FileMode.Create;
+            if (resumed)
+            {
+                progress?.Report(new UpdateDownloadProgress(received, totalBytes, Resumed: true));
+            }
+
             await using (var sourceStream = await response.Content.ReadAsStreamAsync(cancellationToken))
-            await using (var targetStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            await using (var targetStream = new FileStream(tempPath, fileMode, FileAccess.Write, FileShare.None, 81920, useAsync: true))
             {
                 var buffer = new byte[81920];
-                long received = 0;
                 var lastReportTick = Environment.TickCount64;
                 int bytesRead;
                 while ((bytesRead = await sourceStream.ReadAsync(buffer, cancellationToken)) > 0)
@@ -202,37 +281,45 @@ public sealed class AppUpdateService
                     if (now - lastReportTick >= 80 || (totalBytes > 0 && received >= totalBytes))
                     {
                         lastReportTick = now;
-                        progress?.Report(new UpdateDownloadProgress(received, totalBytes));
+                        progress?.Report(new UpdateDownloadProgress(received, totalBytes, resumed));
                     }
                 }
 
-                progress?.Report(new UpdateDownloadProgress(received, totalBytes > 0 ? totalBytes : received));
+                progress?.Report(new UpdateDownloadProgress(received, totalBytes > 0 ? totalBytes : received, resumed));
             }
 
             var fileInfo = new FileInfo(tempPath);
-            if (asset.SizeBytes > 0 && fileInfo.Length != asset.SizeBytes)
+            var expectedTotal = asset.SizeBytes > 0 ? asset.SizeBytes : totalBytes;
+            if (expectedTotal > 0 && fileInfo.Length != expectedTotal)
             {
-                throw new InvalidOperationException("下载文件大小校验不一致，请重试或换用镜像地址。");
+                if (fileInfo.Length > expectedTotal)
+                {
+                    TryDelete(tempPath);
+                    throw new InvalidOperationException("下载文件大小校验不一致，请重试或换用镜像地址。");
+                }
+
+                throw new InvalidOperationException("下载未完成（已保留进度，可点击重试继续下载）。");
             }
 
-            var header = new byte[2];
-            await using (var checkStream = File.OpenRead(tempPath))
+            if (!await HasValidExecutableHeaderAsync(tempPath, cancellationToken))
             {
-                var read = await checkStream.ReadAsync(header, cancellationToken);
-                if (!AppUpdateCore.IsValidExecutableHeader(header.AsSpan(0, read)))
-                {
-                    throw new InvalidOperationException("下载内容不是有效的 Windows 程序，可能镜像地址异常。");
-                }
+                TryDelete(tempPath);
+                throw new InvalidOperationException("下载内容不是有效的 Windows 程序，可能镜像地址异常。");
             }
 
             File.Move(tempPath, finalPath, overwrite: true);
             return finalPath;
         }
-        catch
-        {
-            TryDelete(tempPath);
-            throw;
-        }
+
+        throw new InvalidOperationException("下载失败，请重试或换用镜像地址。");
+    }
+
+    private static async Task<bool> HasValidExecutableHeaderAsync(string path, CancellationToken cancellationToken)
+    {
+        var header = new byte[2];
+        await using var checkStream = File.OpenRead(path);
+        var read = await checkStream.ReadAsync(header, cancellationToken);
+        return AppUpdateCore.IsValidExecutableHeader(header.AsSpan(0, read));
     }
 
     public void LaunchUpdaterAndRestart(string currentExePath, string downloadedExePath)

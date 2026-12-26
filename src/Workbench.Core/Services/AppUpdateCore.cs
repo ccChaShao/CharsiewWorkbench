@@ -15,6 +15,15 @@ public sealed record AppReleaseInfo(
 
 public sealed record UpdateCheckResult(bool HasUpdate, Version CurrentVersion, AppReleaseInfo? LatestRelease);
 
+public enum DownloadResumeAction
+{
+    Restart,
+    Append,
+    AlreadyComplete,
+}
+
+public sealed record DownloadResumeDecision(DownloadResumeAction Action, long StartOffset, long TotalBytes);
+
 public static class AppUpdateCore
 {
     public const string DefaultRepository = "ccChaShao/CharsiewWorkbench";
@@ -208,6 +217,63 @@ public static class AppUpdateCore
     public static bool IsValidExecutableHeader(ReadOnlySpan<byte> header)
     {
         return header.Length >= 2 && header[0] == (byte)'M' && header[1] == (byte)'Z';
+    }
+
+    public static bool ShouldResetPartialDownload(long existingBytes, long expectedSizeBytes)
+    {
+        return existingBytes <= 0 || (expectedSizeBytes > 0 && existingBytes > expectedSizeBytes);
+    }
+
+    public static DownloadResumeDecision ResolveDownloadResume(
+        int statusCode,
+        long existingBytes,
+        long? contentLength,
+        long? contentRangeFrom,
+        long? contentRangeTotal,
+        long expectedSizeBytes)
+    {
+        var normalizedExpected = Math.Max(0, expectedSizeBytes);
+        if (statusCode == 206)
+        {
+            if (existingBytes > 0 && contentRangeFrom == existingBytes)
+            {
+                var total = contentRangeTotal
+                    ?? (contentLength.HasValue ? existingBytes + contentLength.Value : 0);
+                if (total <= 0)
+                {
+                    total = normalizedExpected;
+                }
+
+                if (normalizedExpected > 0 && total > 0 && total != normalizedExpected)
+                {
+                    return new DownloadResumeDecision(DownloadResumeAction.Restart, 0, normalizedExpected);
+                }
+
+                return new DownloadResumeDecision(DownloadResumeAction.Append, existingBytes, total);
+            }
+
+            return new DownloadResumeDecision(
+                DownloadResumeAction.Restart,
+                0,
+                contentLength ?? normalizedExpected);
+        }
+
+        if (statusCode == 416)
+        {
+            var matchesExpected = normalizedExpected > 0 && existingBytes == normalizedExpected;
+            var matchesRangeTotal = contentRangeTotal.HasValue && existingBytes == contentRangeTotal.Value;
+            if (existingBytes > 0 && (matchesExpected || matchesRangeTotal))
+            {
+                return new DownloadResumeDecision(DownloadResumeAction.AlreadyComplete, existingBytes, existingBytes);
+            }
+
+            return new DownloadResumeDecision(DownloadResumeAction.Restart, 0, normalizedExpected);
+        }
+
+        return new DownloadResumeDecision(
+            DownloadResumeAction.Restart,
+            0,
+            contentLength ?? normalizedExpected);
     }
 
     public static string BuildSelfUpdateScript(int currentPid, string currentExePath, string downloadedExePath)
