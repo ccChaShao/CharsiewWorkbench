@@ -20,6 +20,9 @@ namespace Workbench.App;
 public partial class MainWindow : Window
 {
     private const int WmNcHitTest = 0x0084;
+    private const uint MonitorDefaultToNearest = 0x00000002;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
 
     private readonly DataStore _store;
     private readonly WorkbenchData _data;
@@ -39,6 +42,8 @@ public partial class MainWindow : Window
     private string _loadedBackgroundFile = string.Empty;
     private bool _isMaximized;
     private Rect _restoreBounds;
+    private NativeRect _restoreNativeRect;
+    private bool _hasRestoreNativeRect;
     private bool _settingNavigation;
     private bool _loaded;
     private bool _closing;
@@ -482,28 +487,81 @@ public partial class MainWindow : Window
     {
         if (!_isMaximized)
         {
-            _restoreBounds = new Rect(Left, Top, Width, Height);
-            var workArea = SystemParameters.WorkArea;
-            Left = workArea.Left;
-            Top = workArea.Top;
-            Width = workArea.Width;
-            Height = workArea.Height;
+            if (_hwnd != IntPtr.Zero
+                && GetWindowRect(_hwnd, out var currentRect)
+                && TryGetCurrentMonitorWorkArea(_hwnd, out var workArea))
+            {
+                _restoreNativeRect = currentRect;
+                _hasRestoreNativeRect = true;
+                SetWindowPos(
+                    _hwnd,
+                    IntPtr.Zero,
+                    workArea.Left,
+                    workArea.Top,
+                    workArea.Right - workArea.Left,
+                    workArea.Bottom - workArea.Top,
+                    SwpNoZOrder | SwpNoActivate);
+            }
+            else
+            {
+                _hasRestoreNativeRect = false;
+                _restoreBounds = new Rect(Left, Top, Width, Height);
+                var fallbackWorkArea = SystemParameters.WorkArea;
+                Left = fallbackWorkArea.Left;
+                Top = fallbackWorkArea.Top;
+                Width = fallbackWorkArea.Width;
+                Height = fallbackWorkArea.Height;
+            }
+
             _isMaximized = true;
             MaximizeIcon.Data = Geometry.Parse("M8,8 H19 V19 H8 Z M8,8 V5 H16 V8");
             MaximizeButton.ToolTip = "还原";
         }
         else
         {
-            Left = _restoreBounds.Left;
-            Top = _restoreBounds.Top;
-            Width = _restoreBounds.Width;
-            Height = _restoreBounds.Height;
+            if (_hasRestoreNativeRect && _hwnd != IntPtr.Zero)
+            {
+                SetWindowPos(
+                    _hwnd,
+                    IntPtr.Zero,
+                    _restoreNativeRect.Left,
+                    _restoreNativeRect.Top,
+                    _restoreNativeRect.Right - _restoreNativeRect.Left,
+                    _restoreNativeRect.Bottom - _restoreNativeRect.Top,
+                    SwpNoZOrder | SwpNoActivate);
+                _hasRestoreNativeRect = false;
+            }
+            else
+            {
+                Left = _restoreBounds.Left;
+                Top = _restoreBounds.Top;
+                Width = _restoreBounds.Width;
+                Height = _restoreBounds.Height;
+            }
+
             _isMaximized = false;
             MaximizeIcon.Data = Geometry.Parse("M5,5 H19 V19 H5 Z");
             MaximizeButton.ToolTip = "最大化";
         }
 
         Dispatcher.BeginInvoke(new Action(UpdateShellGeometry), DispatcherPriority.Loaded);
+    }
+
+    private static bool TryGetCurrentMonitorWorkArea(IntPtr hwnd, out NativeRect workArea)
+    {
+        var monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        if (monitor != IntPtr.Zero)
+        {
+            var info = new MonitorInfo { CbSize = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(monitor, ref info))
+            {
+                workArea = info.RcWork;
+                return true;
+            }
+        }
+
+        workArea = default;
+        return false;
     }
 
     private void UpdateShellGeometry()
@@ -713,4 +771,44 @@ public partial class MainWindow : Window
         if (bottom) return new IntPtr(15);
         return IntPtr.Zero;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int CbSize;
+        public NativeRect RcMonitor;
+        public NativeRect RcWork;
+        public uint DwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint uFlags);
 }
